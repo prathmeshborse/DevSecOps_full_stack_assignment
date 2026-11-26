@@ -6,6 +6,7 @@ const Order = require("../models/Order");
 const Message = require("../models/Message");
 const Refund = require("../models/Refund");
 const { protect, customerOnly, staffOnly, validateId } = require("../middleware/auth");
+const { chatWithAgent } = require("../services/agent");
 
 const router = express.Router();
 router.use(protect); // every route below needs a logged in user
@@ -45,6 +46,13 @@ router.post("/", customerOnly, async (req, res) => {
 
   // The description becomes the first message of the conversation
   await Message.create({ ticket: ticket._id, senderType: "customer", senderName: req.user.name, content: description });
+
+  // The AI assistant answers the first message. If the AI fails, the ticket is still created.
+  try {
+    await chatWithAgent({ user: req.user, ticket });
+  } catch (err) {
+    console.error("AI first reply failed:", err.message);
+  }
 
   res.status(201).json({ ticket });
 });
@@ -126,6 +134,31 @@ router.post("/:id/messages", validateId, async (req, res) => {
   await ticket.save();
 
   res.status(201).json({ message });
+});
+
+// POST /api/tickets/:id/chat  { content }  (customers only)
+// The customer's message goes to the AI assistant, which can look up orders, check policy,
+// request refunds and escalate. Once the ticket is no longer "open" (a human has taken over),
+// the message is just saved for the staff member and the AI does not answer.
+router.post("/:id/chat", validateId, customerOnly, async (req, res) => {
+  const ticket = await getAllowedTicket(req);
+  if (!ticket) return res.status(404).json({ error: "Ticket not found" });
+  if (ticket.status === "closed") return res.status(400).json({ error: "This ticket is closed" });
+
+  const content = (req.body.content || "").trim();
+  if (!content) return res.status(400).json({ error: "Message cannot be empty" });
+  if (content.length > 1000) return res.status(400).json({ error: "Message is too long (max 1000 characters)" });
+
+  // Save the customer's message first, so it is never lost even if the AI fails
+  const message = await Message.create({ ticket: ticket._id, senderType: "customer", senderName: req.user.name, content });
+  ticket.updatedAt = new Date();
+  await ticket.save();
+
+  if (ticket.status !== "open") return res.status(201).json({ message, assistantReplied: false });
+
+  // If the AI fails, the error handler returns a clear 503 message (see AgentError in agent.js)
+  const reply = await chatWithAgent({ user: req.user, ticket });
+  res.status(201).json({ message, reply, assistantReplied: true });
 });
 
 // POST /api/tickets/:id/notes  { text }  - internal note, staff only

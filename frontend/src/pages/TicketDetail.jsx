@@ -18,6 +18,7 @@ export default function TicketDetail() {
   const [reply, setReply] = useState("");
   const [note, setNote] = useState("");
   const [actionError, setActionError] = useState("");
+  const [sending, setSending] = useState(false); // true while waiting for the AI assistant to answer
 
   const load = useCallback(() => {
     api("/tickets/" + id).then(setData).catch((err) => setError(err.message));
@@ -31,17 +32,23 @@ export default function TicketDetail() {
   const { ticket, messages, refunds } = data;
   const activeRefund = refunds.find((r) => r.isActive);
 
-  // Send a chat message
+  // Send a chat message.
+  // Customers use /chat: the message goes to the AI assistant, which answers (and may process a refund).
+  // Staff use /messages: a normal reply from a human.
   async function sendReply(e) {
     e.preventDefault();
-    if (!reply.trim()) return;
+    if (!reply.trim() || sending) return;
     setActionError("");
+    setSending(true);
     try {
-      await api(`/tickets/${id}/messages`, { method: "POST", body: { content: reply } });
+      const path = isStaff ? "messages" : "chat";
+      await api(`/tickets/${id}/${path}`, { method: "POST", body: { content: reply } });
       setReply("");
-      load();
     } catch (err) {
-      setActionError(err.message);
+      setActionError(err.message); // for example "The support assistant is unavailable right now..."
+    } finally {
+      setSending(false);
+      load(); // reload either way: the customer's message is saved even if the AI failed
     }
   }
 
@@ -116,10 +123,19 @@ export default function TicketDetail() {
         ))}
       </div>
 
+      {/* Tell the customer who they are talking to */}
+      {!isStaff && ticket.status === "open" && (
+        <p className="muted small">Our AI assistant replies instantly. Type "talk to a human" to reach our support team.</p>
+      )}
+      {!isStaff && ticket.status === "in_progress" && (
+        <p className="muted small">A support agent is handling this ticket and will reply here.</p>
+      )}
+      {sending && !isStaff && ticket.status === "open" && <p className="muted">Assistant is typing...</p>}
+
       {ticket.status === "closed" ? <p className="muted">This ticket is closed.</p> : (
         <form onSubmit={sendReply} className="form">
           <textarea rows="3" value={reply} onChange={(e) => setReply(e.target.value)} placeholder="Write a message..." />
-          <button className="btn">Send</button>
+          <button className="btn" disabled={sending}>{sending ? "Sending..." : "Send"}</button>
         </form>
       )}
       {actionError && <p className="error">{actionError}</p>}
