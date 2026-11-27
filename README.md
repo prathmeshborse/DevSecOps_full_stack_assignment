@@ -64,6 +64,20 @@ MOCK_AI=false
 - The **audit log** records refund requests, refusals, approvals, rejections and escalations with who did it and when.
   Staff can read it in the **Audit log** tab. Nothing in the API can edit or delete it.
 
+## Automated tests
+```
+cd backend
+npm install        # installs jest and supertest (dev tools)
+npm test
+```
+- Needs MongoDB running. Tests use their OWN database `support_app_test` (set `MONGO_URI_TEST` in `.env` to change it;
+  the name must contain "test", otherwise the tests refuse to run). Your real data is never touched.
+- They use the free mock assistant, so no Gemini key is needed.
+- Files: `backend/tests/helpers.js` (setup) and `backend/tests/support.test.js` (the tests).
+- Covered: login and access control, ticket and chat saving, missing order id, eligible refund, expired window,
+  refund above Rs. 5000, duplicate and simultaneous requests, prompt injection, database and AI failures,
+  escalation workflow and audit log.
+
 ## Business rules (backend/services/refundService.js)
 - Only the owner can refund an order, and only if it is delivered
 - Return window: 30 days after delivery
