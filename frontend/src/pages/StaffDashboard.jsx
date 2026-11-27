@@ -1,17 +1,22 @@
-// StaffDashboard.jsx - staff home, split into two tabs: Tickets (search and filters) and Refund reviews.
+// StaffDashboard.jsx - staff home with three tabs:
+//   Tickets (search + filters), Escalations (approve / reject / ask for more info / resolve), Audit log (history of actions)
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api.js";
 import Badge from "../components/Badge.jsx";
 import Tabs from "../components/Tabs.jsx";
-import { formatDate, formatMoney } from "../utils.js";
+import { formatDate, formatMoney, formatTime, label } from "../utils.js";
+
+const isActive = (e) => e.status === "pending" || e.status === "more_info";
 
 export default function StaffDashboard() {
   const [tickets, setTickets] = useState([]);
-  const [refunds, setRefunds] = useState([]);
+  const [escalations, setEscalations] = useState([]);
+  const [logs, setLogs] = useState([]);
   const [tab, setTab] = useState("tickets");
   const [filters, setFilters] = useState({ search: "", status: "", priority: "" });
-  const [notes, setNotes] = useState({}); // review note typed for each refund, by refund id
+  const [scope, setScope] = useState("active"); // escalations: "active" or "all"
+  const [notes, setNotes] = useState({}); // note typed for each escalation, by escalation id
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -25,25 +30,33 @@ export default function StaffDashboard() {
       .finally(() => setLoading(false));
   }, [filters]);
 
-  const loadRefunds = useCallback(() => {
-    api("/refunds?status=pending_review").then((d) => setRefunds(d.refunds)).catch((err) => setError(err.message));
-  }, []);
+  const loadEscalations = useCallback(() => {
+    const query = scope === "active" ? "?status=pending,more_info" : "";
+    api("/escalations" + query).then((d) => setEscalations(d.escalations)).catch((err) => setError(err.message));
+  }, [scope]);
 
   useEffect(() => { loadTickets(); }, [loadTickets]);
-  useEffect(() => { loadRefunds(); }, [loadRefunds]);
+  useEffect(() => { loadEscalations(); }, [loadEscalations]);
 
-  // Approve or reject a refund that was sent for review
-  async function review(refundId, decision) {
+  // The audit log is loaded only when its tab is opened
+  useEffect(() => {
+    if (tab === "audit") api("/audit?limit=100").then((d) => setLogs(d.logs)).catch((err) => setError(err.message));
+  }, [tab]);
+
+  // One function for all staff actions on an escalation: approve, reject, request_info, resolve
+  async function act(escalationId, action) {
     setError("");
     try {
-      await api(`/refunds/${refundId}/review`, { method: "PATCH", body: { decision, note: notes[refundId] || "" } });
-      loadRefunds();
+      await api("/escalations/" + escalationId, { method: "PATCH", body: { action, note: notes[escalationId] || "" } });
+      setNotes({ ...notes, [escalationId]: "" });
+      loadEscalations();
     } catch (err) {
-      setError(err.message);
+      setError(err.message); // e.g. "Please write what information you need from the customer"
     }
   }
 
   const setFilter = (field) => (e) => setFilters({ ...filters, [field]: e.target.value });
+  const activeCount = escalations.filter(isActive).length;
 
   return (
     <>
@@ -55,7 +68,8 @@ export default function StaffDashboard() {
         onChange={setTab}
         tabs={[
           { key: "tickets", label: "Tickets", count: tickets.length },
-          { key: "refunds", label: "Refund reviews", count: refunds.length },
+          { key: "escalations", label: "Escalations", count: activeCount },
+          { key: "audit", label: "Audit log" },
         ]}
       />
 
@@ -92,23 +106,82 @@ export default function StaffDashboard() {
         </>
       )}
 
-      {/* ---------------- REFUND REVIEWS TAB ---------------- */}
-      {tab === "refunds" && (
-        refunds.length === 0 ? <p className="muted">Nothing to review right now.</p> : refunds.map((r) => (
-          <div key={r._id} className="box">
-            <p>
-              <strong>{formatMoney(r.amount)}</strong> for {r.order.orderNumber} (order total {formatMoney(r.order.totalAmount)}){" "}
-              <span className="muted">by {r.requestedBy.name} on {formatDate(r.createdAt)}</span>
-            </p>
-            <p className="muted">Reason: {r.reason}</p>
-            {r.ticket && <p><Link to={"/tickets/" + r.ticket}>Open ticket</Link></p>}
-            <input placeholder="Note for the customer (optional)" value={notes[r._id] || ""} onChange={(e) => setNotes({ ...notes, [r._id]: e.target.value })} />
-            <div className="row-gap">
-              <button className="btn" onClick={() => review(r._id, "approve")}>Approve</button>
-              <button className="btn btn-light" onClick={() => review(r._id, "reject")}>Reject</button>
-            </div>
+      {/* ---------------- ESCALATIONS TAB ---------------- */}
+      {tab === "escalations" && (
+        <>
+          <div className="row-gap">
+            <label>Show
+              <select value={scope} onChange={(e) => setScope(e.target.value)}>
+                <option value="active">Needs action</option>
+                <option value="all">All (including closed)</option>
+              </select>
+            </label>
           </div>
-        ))
+
+          {escalations.length === 0 && <p className="muted">Nothing to review right now.</p>}
+
+          {escalations.map((e) => {
+            const refundPending = e.refund && e.refund.status === "pending_review";
+            return (
+              <div key={e._id} className="box">
+                <p>
+                  <Badge value={e.priority} /> <Badge value={e.status} />{" "}
+                  <span className="muted small">{e.source === "ai" ? "Passed on by the AI assistant" : "Refund above Rs. 5000"} · {formatDate(e.createdAt)}</span>
+                </p>
+                <p>{e.summary}</p>
+                {e.refund && (
+                  <p className="muted">
+                    Refund {formatMoney(e.refund.amount)} for {e.refund.order.orderNumber} ({label(e.refund.status)}) · Reason: {e.refund.reason}
+                  </p>
+                )}
+                {e.ticket && (
+                  <p>
+                    <Link to={"/tickets/" + e.ticket._id}>{e.ticket.subject}</Link>
+                    {e.ticket.customer && <span className="muted"> · {e.ticket.customer.name}</span>}
+                  </p>
+                )}
+                {e.assignedTo && <p className="muted small">Handled by {e.assignedTo.name}</p>}
+
+                {isActive(e) ? (
+                  <>
+                    <input
+                      placeholder="Note (required when asking the customer for more info)"
+                      value={notes[e._id] || ""}
+                      onChange={(ev) => setNotes({ ...notes, [e._id]: ev.target.value })}
+                    />
+                    <div className="row-gap">
+                      {refundPending && <button className="btn" onClick={() => act(e._id, "approve")}>Approve refund</button>}
+                      {refundPending && <button className="btn btn-light" onClick={() => act(e._id, "reject")}>Reject refund</button>}
+                      {e.ticket && <button className="btn btn-light" onClick={() => act(e._id, "request_info")}>Request more info</button>}
+                      {!refundPending && <button className="btn btn-light" onClick={() => act(e._id, "resolve")}>Mark resolved</button>}
+                    </div>
+                  </>
+                ) : (
+                  e.internalNote && <p className="muted small">Note: {e.internalNote}</p>
+                )}
+              </div>
+            );
+          })}
+        </>
+      )}
+
+      {/* ---------------- AUDIT LOG TAB ---------------- */}
+      {tab === "audit" && (
+        logs.length === 0 ? <p className="muted">No audit events yet.</p> : (
+          <div className="list">
+            {logs.map((l) => (
+              <div key={l._id} className="list-item">
+                <span>
+                  <strong>{l.action}</strong>{" "}
+                  <span className="muted">by {l.actorId ? l.actorId.name : l.actorName} ({l.actorRole})</span>
+                  <br />
+                  <span className="muted small">{Object.entries(l.details || {}).map(([k, v]) => `${k}: ${v}`).join(" · ")}</span>
+                </span>
+                <span className="muted small">{formatTime(l.createdAt)}</span>
+              </div>
+            ))}
+          </div>
+        )
       )}
     </>
   );

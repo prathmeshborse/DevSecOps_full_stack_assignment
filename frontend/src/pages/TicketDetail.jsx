@@ -40,6 +40,7 @@ export default function TicketDetail() {
   if (!data) return <p className="muted">Loading...</p>;
 
   const { ticket, messages, refunds } = data;
+  const escalations = data.escalations || []; // only staff receive these
   const activeRefund = refunds.find((r) => r.isActive);
 
   // Send a chat message.
@@ -127,6 +128,20 @@ export default function TicketDetail() {
                 </select>
               </label>
             </div>
+          )}
+
+          {/* Staff: escalations raised for this ticket (they are handled from the dashboard) */}
+          {isStaff && escalations.length > 0 && (
+            <>
+              <h2>Escalation</h2>
+              {escalations.map((e) => (
+                <div key={e._id} className="box">
+                  <p><Badge value={e.priority} /> <Badge value={e.status} /></p>
+                  <p>{e.summary}</p>
+                  <p className="muted small">Decide it in the Escalations tab of the support dashboard.</p>
+                </div>
+              ))}
+            </>
           )}
 
           <h2>{isStaff ? "Customer request" : "Your request"}</h2>

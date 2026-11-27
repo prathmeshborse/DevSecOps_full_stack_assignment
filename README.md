@@ -3,8 +3,8 @@
 A simple e-commerce support app. Customers raise tickets, chat with support, and request refunds.
 Support staff review tickets and approve or reject big refunds.
 
-The AI chatbot is **not built yet**. It will be added later and will reuse the same refund rules
-(`backend/services/refundService.js`). Messages already support `senderType: "agent"` for it.
+Each ticket has an **AI support assistant** (Google Gemini) that answers the customer, looks up orders,
+checks the return policy, requests refunds and passes the case to a human when needed.
 
 ## What you need
 - Node.js 18 or newer
@@ -42,6 +42,28 @@ npm run dev              # opens on http://localhost:5173
 - Alice, order ORD-1004 (still shipped): cannot be refunded.
 - Try opening a Bob order id as Alice: you get "not found".
 
+## AI chatbot
+Files: `backend/services/agent.js` (Gemini loop), `agentTools.js` (the 4 tools), `mockAgent.js` (free fake AI),
+`backend/data/return_policy.md` (policy text used for keyword search).
+
+Add these to `backend/.env`:
+```
+GEMINI_API_KEY=your_key_from_aistudio.google.com/apikey
+GEMINI_MODEL=gemini-flash-latest
+MOCK_AI=false
+```
+- No key, or `MOCK_AI=true`: the built-in rule-based assistant is used (no internet or cost).
+- The AI only chooses tools. The server decides what is allowed. The customer id and ticket id come from the
+  login, never from the AI, and every refund goes through `requestRefund()` with all the rules.
+- Once a ticket is escalated or a staff member sets it to in progress, the AI stops answering and the customer talks to a human.
+
+## Escalations and audit log
+- An **escalation** is created when a refund is above Rs. 5000 or when the AI assistant passes a chat to staff.
+  Staff handle them in the **Escalations** tab: approve or reject the refund, ask the customer for more information
+  (the question appears in the ticket chat and the customer's answer puts the escalation back to pending), or mark it resolved.
+- The **audit log** records refund requests, refusals, approvals, rejections and escalations with who did it and when.
+  Staff can read it in the **Audit log** tab. Nothing in the API can edit or delete it.
+
 ## Business rules (backend/services/refundService.js)
 - Only the owner can refund an order, and only if it is delivered
 - Return window: 30 days after delivery
@@ -61,11 +83,15 @@ npm run dev              # opens on http://localhost:5173
 | GET | /api/tickets | logged in | list tickets (filters: status, priority, search) |
 | GET | /api/tickets/:id | logged in | ticket, messages, refunds |
 | PATCH | /api/tickets/:id | staff | change status / priority |
-| POST | /api/tickets/:id/messages | logged in | add chat message |
+| POST | /api/tickets/:id/messages | logged in | add chat message (staff replies) |
+| POST | /api/tickets/:id/chat | customer | send message to the AI assistant, returns its reply |
 | POST | /api/tickets/:id/notes | staff | add internal note |
 | POST | /api/refunds | customer | request refund |
 | GET | /api/refunds | logged in | list refunds (staff filter: status) |
-| PATCH | /api/refunds/:id/review | staff | approve or reject |
+| PATCH | /api/refunds/:id/review | staff | approve or reject a pending refund (also closes its escalation) |
+| GET | /api/escalations | staff | list escalations (filter: status=pending,more_info) |
+| PATCH | /api/escalations/:id | staff | action: approve, reject, request_info, resolve |
+| GET | /api/audit | staff | audit log, newest first (limit up to 200) |
 
 Errors always look like `{ "error": "message" }`.
 
@@ -76,4 +102,4 @@ frontend/  src/pages, src/components, src/api.js, src/AuthContext.jsx
 ```
 
 ## Left for later
-AI chatbot and tools, Swagger docs, automated tests, audit log, Docker, escalation "request more info".
+Swagger docs, automated tests, Docker.

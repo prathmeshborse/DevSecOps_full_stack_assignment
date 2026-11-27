@@ -1,5 +1,5 @@
 // seed.js - fills the database with demo users and orders. Run with: npm run seed
-// WARNING: it deletes existing users, orders, tickets, messages and refunds first.
+// WARNING: it deletes existing users, orders, tickets, messages, refunds, escalations and audit logs first.
 require("dotenv").config();
 const mongoose = require("mongoose");
 const bcrypt = require("bcryptjs");
@@ -8,13 +8,15 @@ const Order = require("./models/Order");
 const Ticket = require("./models/Ticket");
 const Message = require("./models/Message");
 const Refund = require("./models/Refund");
+const Escalation = require("./models/Escalation");
+const AuditLog = require("./models/AuditLog");
 
 // helper: a date that is "n" days in the past
 const daysAgo = (n) => new Date(Date.now() - n * 24 * 60 * 60 * 1000);
 
 async function seed() {
   await mongoose.connect(process.env.MONGO_URI);
-  await Promise.all([User.deleteMany(), Order.deleteMany(), Ticket.deleteMany(), Message.deleteMany(), Refund.deleteMany()]);
+  await Promise.all([User.deleteMany(), Order.deleteMany(), Ticket.deleteMany(), Message.deleteMany(), Refund.deleteMany(), Escalation.deleteMany(), AuditLog.deleteMany()]);
   await Refund.syncIndexes(); // makes sure the unique "one active refund per order" index exists
 
   const hash = (p) => bcrypt.hash(p, 10);

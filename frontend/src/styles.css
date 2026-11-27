@@ -110,3 +110,8 @@ a.list-item:hover { background: var(--bg); text-decoration: none; }
 /* scrollable chat window */
 .chat-box { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.9rem; max-height: 55vh; min-height: 140px; overflow-y: auto; margin-bottom: 0.75rem; box-shadow: var(--shadow); }
 .chat-box .chat { margin-bottom: 0; }
+
+/* escalation statuses */
+.badge-pending { background: #fffaeb; color: #b54708; border-color: #fedf89; }
+.badge-more_info { background: var(--accent-soft); color: #3538cd; border-color: #c7d7fe; }
+.badge-approved { background: #ecfdf3; color: #067647; border-color: #abefc6; }

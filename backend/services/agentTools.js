@@ -9,6 +9,7 @@ const Order = require("../models/Order");
 const Refund = require("../models/Refund");
 const Ticket = require("../models/Ticket");
 const { requestRefund, addSystemMessage } = require("./refundService");
+const { createEscalation } = require("./escalationService");
 
 // ---- Tool descriptions that are sent to Gemini so it knows what it can call ----
 const toolDeclarations = [
@@ -107,6 +108,7 @@ async function processRefund(ctx, args) {
       ticketId: ctx.ticketId,
       amount: args.amount,
       reason: args.reason,
+      source: "ai", // for the audit log
     });
     return {
       success: true,
@@ -123,14 +125,16 @@ async function processRefund(ctx, args) {
   }
 }
 
-// ---- Tool 4: escalate. Sets priority, marks the ticket in progress and leaves a note for staff ----
+// ---- Tool 4: escalate. Creates an escalation record for staff, sets the ticket priority and hands the chat to a human ----
 async function escalateToHuman(ctx, args) {
   const priority = ["low", "medium", "high"].includes(args.priority) ? args.priority : "medium";
   const summary = String(args.summary || "").slice(0, 500) || "Customer asked for a human agent.";
+
+  // createEscalation also raises the ticket priority and writes the audit log
+  await createEscalation({ ticketId: ctx.ticketId, summary, priority, source: "ai" });
+
   const ticket = await Ticket.findById(ctx.ticketId);
-  ticket.priority = priority;
   ticket.status = "in_progress"; // from now on the customer talks to a human (see /chat route)
-  ticket.notes.push({ text: "Escalated by AI assistant: " + summary, authorName: "Support Assistant" });
   await ticket.save();
   await addSystemMessage(ticket._id, "This conversation was passed to our support team. An agent will reply here.");
   return { success: true, message: "The conversation was passed to a human agent." };

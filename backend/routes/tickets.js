@@ -5,6 +5,7 @@ const Ticket = require("../models/Ticket");
 const Order = require("../models/Order");
 const Message = require("../models/Message");
 const Refund = require("../models/Refund");
+const Escalation = require("../models/Escalation");
 const { protect, customerOnly, staffOnly, validateId } = require("../middleware/auth");
 const { chatWithAgent } = require("../services/agent");
 
@@ -93,7 +94,10 @@ router.get("/:id", validateId, async (req, res) => {
   const ticketData = ticket.toObject();
   if (req.user.role !== "staff") delete ticketData.notes; // internal notes stay hidden from customers
 
-  res.json({ ticket: ticketData, messages, refunds });
+  // Staff also see the escalations of this ticket (customers get an empty list)
+  const escalations = req.user.role === "staff" ? await Escalation.find({ ticket: ticket._id }).sort({ createdAt: -1 }) : [];
+
+  res.json({ ticket: ticketData, messages, refunds, escalations });
 });
 
 // PATCH /api/tickets/:id  { status?, priority? }  (staff only)
@@ -154,7 +158,11 @@ router.post("/:id/chat", validateId, customerOnly, async (req, res) => {
   ticket.updatedAt = new Date();
   await ticket.save();
 
-  if (ticket.status !== "open") return res.status(201).json({ message, assistantReplied: false });
+  if (ticket.status !== "open") {
+    // The customer answered a "more info" question: put the escalation back to pending so staff see it again
+    await Escalation.updateMany({ ticket: ticket._id, status: "more_info" }, { status: "pending" });
+    return res.status(201).json({ message, assistantReplied: false });
+  }
 
   // If the AI fails, the error handler returns a clear 503 message (see AgentError in agent.js)
   const reply = await chatWithAgent({ user: req.user, ticket });
