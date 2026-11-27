@@ -98,3 +98,15 @@ a.list-item:hover { background: var(--bg); text-decoration: none; }
   .row-between .btn { width: auto; }
   .stat-num { font-size: 1.35rem; }
 }
+
+/* tabs (used on both dashboards and the ticket page) */
+.tabs { display: flex; gap: 0.25rem; border-bottom: 1px solid var(--border); margin: 1.25rem 0 1rem; overflow-x: auto; }
+.tab { font: inherit; font-weight: 500; background: none; border: none; border-bottom: 2px solid transparent; margin-bottom: -1px; padding: 0.55rem 0.9rem; color: var(--muted); cursor: pointer; white-space: nowrap; }
+.tab:hover { color: var(--text); }
+.tab-active { color: var(--accent); border-bottom-color: var(--accent); }
+.tab-count { margin-left: 0.4rem; font-size: 0.75rem; background: #f2f4f7; color: #475467; border-radius: 999px; padding: 0.05rem 0.5rem; }
+.tab-active .tab-count { background: var(--accent-soft); color: var(--accent); }
+
+/* scrollable chat window */
+.chat-box { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.9rem; max-height: 55vh; min-height: 140px; overflow-y: auto; margin-bottom: 0.75rem; box-shadow: var(--shadow); }
+.chat-box .chat { margin-bottom: 0; }

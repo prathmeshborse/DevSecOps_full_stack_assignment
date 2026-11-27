@@ -1,12 +1,15 @@
-// TicketDetail.jsx - one ticket: conversation, reply box, refund info.
-// Customers can chat and request a refund. Staff can also change status/priority and add internal notes.
-import { useCallback, useEffect, useState } from "react";
+// TicketDetail.jsx - one ticket, split into tabs so the page is not one long scroll:
+//   Details = request, order, refund (and staff controls)   Chat = conversation   Notes = internal notes (staff only)
+// The chat is NOT opened automatically. The customer opens it from the "Chat" tab or the button on Details.
+// Customers chat with the AI assistant (/chat). Staff reply as humans (/messages).
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api } from "../api.js";
 import { useAuth } from "../AuthContext.jsx";
 import Badge from "../components/Badge.jsx";
 import RefundForm from "../components/RefundForm.jsx";
-import { formatMoney, formatTime } from "../utils.js";
+import Tabs from "../components/Tabs.jsx";
+import { formatDate, formatMoney, formatTime } from "../utils.js";
 
 export default function TicketDetail() {
   const { id } = useParams();
@@ -15,16 +18,23 @@ export default function TicketDetail() {
 
   const [data, setData] = useState(null); // { ticket, messages, refunds }
   const [error, setError] = useState("");
+  const [tab, setTab] = useState("details"); // the page always opens on Details
   const [reply, setReply] = useState("");
   const [note, setNote] = useState("");
   const [actionError, setActionError] = useState("");
   const [sending, setSending] = useState(false); // true while waiting for the AI assistant to answer
+  const chatRef = useRef(null); // the scrollable chat box
 
   const load = useCallback(() => {
     api("/tickets/" + id).then(setData).catch((err) => setError(err.message));
   }, [id]);
 
   useEffect(load, [load]);
+
+  // Whenever the chat tab opens or new messages arrive, scroll the chat box to the newest message
+  useEffect(() => {
+    if (tab === "chat" && chatRef.current) chatRef.current.scrollTop = chatRef.current.scrollHeight;
+  }, [tab, data]);
 
   if (error) return <p className="error">{error}</p>;
   if (!data) return <p className="muted">Loading...</p>;
@@ -77,90 +87,129 @@ export default function TicketDetail() {
     }
   }
 
+  const tabs = [
+    { key: "details", label: "Details" },
+    { key: "chat", label: "Chat", count: messages.length },
+    ...(isStaff ? [{ key: "notes", label: "Notes", count: ticket.notes.length }] : []),
+  ];
+
   return (
     <>
       <Link to="/" className="muted">← Back</Link>
       <h1>{ticket.subject}</h1>
       <p>
         <Badge value={ticket.status} /> <Badge value={ticket.priority} />{" "}
-        <span className="muted">
-          {ticket.category}
-          {ticket.order && <> · order <Link to={"/orders/" + ticket.order._id}>{ticket.order.orderNumber}</Link></>}
-          {isStaff && <> · from {ticket.customer.name}</>}
-        </span>
+        <span className="muted">{ticket.category}{isStaff && <> · from {ticket.customer.name}</>}</span>
       </p>
 
-      {/* Staff controls */}
-      {isStaff && (
-        <div className="box row-gap">
-          <label>Status
-            <select value={ticket.status} onChange={(e) => updateTicket({ status: e.target.value })}>
-              <option value="open">open</option>
-              <option value="in_progress">in progress</option>
-              <option value="resolved">resolved</option>
-              <option value="closed">closed</option>
-            </select>
-          </label>
-          <label>Priority
-            <select value={ticket.priority} onChange={(e) => updateTicket({ priority: e.target.value })}>
-              <option value="low">low</option>
-              <option value="medium">medium</option>
-              <option value="high">high</option>
-            </select>
-          </label>
-        </div>
-      )}
-
-      {/* Conversation */}
-      <h2>Conversation</h2>
-      <div className="chat">
-        {messages.map((m) => (
-          <div key={m._id} className={"bubble bubble-" + m.senderType}>
-            <div className="bubble-head">{m.senderName || m.senderType} · {formatTime(m.createdAt)}</div>
-            {/* React escapes text automatically, so user messages can't inject HTML */}
-            <div>{m.content}</div>
-          </div>
-        ))}
-      </div>
-
-      {/* Tell the customer who they are talking to */}
-      {!isStaff && ticket.status === "open" && (
-        <p className="muted small">Our AI assistant replies instantly. Type "talk to a human" to reach our support team.</p>
-      )}
-      {!isStaff && ticket.status === "in_progress" && (
-        <p className="muted small">A support agent is handling this ticket and will reply here.</p>
-      )}
-      {sending && !isStaff && ticket.status === "open" && <p className="muted">Assistant is typing...</p>}
-
-      {ticket.status === "closed" ? <p className="muted">This ticket is closed.</p> : (
-        <form onSubmit={sendReply} className="form">
-          <textarea rows="3" value={reply} onChange={(e) => setReply(e.target.value)} placeholder="Write a message..." />
-          <button className="btn" disabled={sending}>{sending ? "Sending..." : "Send"}</button>
-        </form>
-      )}
+      <Tabs tabs={tabs} active={tab} onChange={setTab} />
       {actionError && <p className="error">{actionError}</p>}
 
-      {/* Refund section */}
-      <h2>Refund</h2>
-      {refunds.length === 0 && <p className="muted">No refund for this ticket.</p>}
-      {refunds.map((r) => (
-        <div key={r._id} className="box">
-          {formatMoney(r.amount)} <Badge value={r.status} />
-          <p className="muted">Reason: {r.reason}</p>
-        </div>
-      ))}
-      {/* Customers can request a refund here if the ticket has an order and none is active */}
-      {!isStaff && ticket.order && ticket.order.status === "delivered" && !activeRefund && (
+      {/* ---------------- DETAILS TAB ---------------- */}
+      {tab === "details" && (
         <>
-          <h3>Request a refund for {ticket.order.orderNumber}</h3>
-          <RefundForm order={ticket.order} ticketId={ticket._id} onDone={load} />
+          {/* Staff controls */}
+          {isStaff && (
+            <div className="box row-gap">
+              <label>Status
+                <select value={ticket.status} onChange={(e) => updateTicket({ status: e.target.value })}>
+                  <option value="open">open</option>
+                  <option value="in_progress">in progress</option>
+                  <option value="resolved">resolved</option>
+                  <option value="closed">closed</option>
+                </select>
+              </label>
+              <label>Priority
+                <select value={ticket.priority} onChange={(e) => updateTicket({ priority: e.target.value })}>
+                  <option value="low">low</option>
+                  <option value="medium">medium</option>
+                  <option value="high">high</option>
+                </select>
+              </label>
+            </div>
+          )}
+
+          <h2>{isStaff ? "Customer request" : "Your request"}</h2>
+          <div className="box">
+            <p className="muted small">Created {formatDate(ticket.createdAt)}</p>
+            <p>{ticket.description}</p>
+          </div>
+
+          {/* Customers: opt-in chat button (the chat does not open on its own) */}
+          {!isStaff && ticket.status !== "closed" && (
+            <div className="box row-between">
+              <span>
+                {ticket.status === "open"
+                  ? "Need quick help? Our AI assistant can check your order and handle refunds."
+                  : "A support agent is handling this ticket. You can reply in the chat."}
+              </span>
+              <button className="btn btn-light" onClick={() => setTab("chat")}>Open chat</button>
+            </div>
+          )}
+
+          {ticket.order && (
+            <>
+              <h2>Order</h2>
+              <div className="box">
+                <p><Link to={"/orders/" + ticket.order._id}><strong>{ticket.order.orderNumber}</strong></Link> <Badge value={ticket.order.status} /></p>
+                <p className="muted">Total {formatMoney(ticket.order.totalAmount)} · Delivered {formatDate(ticket.order.deliveryDate)}</p>
+              </div>
+            </>
+          )}
+
+          <h2>Refund</h2>
+          {refunds.length === 0 && <p className="muted">No refund for this ticket.</p>}
+          {refunds.map((r) => (
+            <div key={r._id} className="box">
+              {formatMoney(r.amount)} <Badge value={r.status} />
+              <p className="muted">Reason: {r.reason}</p>
+            </div>
+          ))}
+          {/* Customers can request a refund here if the ticket has a delivered order and no active refund */}
+          {!isStaff && ticket.order && ticket.order.status === "delivered" && !activeRefund && (
+            <>
+              <h3>Request a refund for {ticket.order.orderNumber}</h3>
+              <RefundForm order={ticket.order} ticketId={ticket._id} onDone={load} />
+            </>
+          )}
         </>
       )}
 
-      {/* Internal notes (staff only, backend doesn't send them to customers) */}
-      {isStaff && (
+      {/* ---------------- CHAT TAB ---------------- */}
+      {tab === "chat" && (
         <>
-          <h2>Internal notes</h2>
+          {!isStaff && ticket.status === "open" && (
+            <p className="muted small">Our AI assistant replies instantly. Type "talk to a human" to reach our support team.</p>
+          )}
+          {!isStaff && ticket.status === "in_progress" && (
+            <p className="muted small">A support agent is handling this ticket and will reply here.</p>
+          )}
+
+          <div className="chat-box" ref={chatRef}>
+            <div className="chat">
+              {messages.map((m) => (
+                <div key={m._id} className={"bubble bubble-" + m.senderType}>
+                  <div className="bubble-head">{m.senderName || m.senderType} · {formatTime(m.createdAt)}</div>
+                  {/* React escapes text automatically, so user messages can't inject HTML */}
+                  <div>{m.content}</div>
+                </div>
+              ))}
+              {sending && !isStaff && ticket.status === "open" && <p className="muted small">Assistant is typing...</p>}
+            </div>
+          </div>
+
+          {ticket.status === "closed" ? <p className="muted">This ticket is closed.</p> : (
+            <form onSubmit={sendReply} className="form">
+              <textarea rows="3" value={reply} onChange={(e) => setReply(e.target.value)} placeholder="Write a message..." />
+              <button className="btn" disabled={sending}>{sending ? "Sending..." : "Send"}</button>
+            </form>
+          )}
+        </>
+      )}
+
+      {/* ---------------- NOTES TAB (staff only, the backend never sends notes to customers) ---------------- */}
+      {tab === "notes" && isStaff && (
+        <>
           {ticket.notes.length === 0 && <p className="muted">No notes yet.</p>}
           {ticket.notes.map((n) => (
             <div key={n._id} className="box note">
